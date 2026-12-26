@@ -1,0 +1,102 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Report</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{--ink:#10273f;--bg:#eef2f5;--card:#fff;--line:#cfd9e2;--sig:#c8102e;--bar:#1d5f8a}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--ink);color:#fff;padding:14px 20px;border-bottom:4px solid var(--sig);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:20px;margin:0;margin-right:auto}h2{font-size:16px;margin:0 0 8px}
+button,select,.file{font:inherit;padding:6px 12px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:3px;cursor:pointer}
+main{padding:16px;max-width:1200px;margin:auto}nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}nav .on{background:var(--ink);color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));background:var(--card);border:1px solid var(--line)}
+.kpis div{padding:12px;border-right:1px solid var(--line)}.kpis b{display:block;font-size:22px}
+section{background:var(--card);border:1px solid var(--line);padding:14px;margin-top:12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%}td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}.n{text-align:right}.late{color:var(--sig);font-weight:600}
+.bar{height:12px;background:var(--bar);min-width:1px}
+@media print{button,select,.file,nav{display:none}header{color:#000;background:#fff}}
+.kpis{gap:10px;background:none;border:0}.kpis div{color:#fff;border-radius:6px;border:0;background:#10273f}
+.kpis div:nth-child(2n){background:#1d5f8a}.kpis div:nth-child(5){background:#c8102e}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:12px;margin-top:12px}.grid section{margin:0}.ch{position:relative;height:270px}
+.show header>:not(h1),.show nav{display:none}.show main{max-width:none}.show{font-size:16px;overflow:auto}
+</style></head><body>
+<header><h1>TEC Report</h1>
+<label class="file">Load Excel files <input id="f" type="file" multiple accept=".xlsx,.xls,.csv"></label>
+<select id="mode"><option value="M">Monthly</option><option value="Q">Quarterly</option></select>
+<select id="per"></select>
+<button id="demo">Try sample data</button><button id="show">Present</button><button id="pbi">Power BI pack</button><button id="tpl">Download template</button><button id="exp">Export clean Excel</button><button onclick="print()">Print / PDF</button></header>
+<main><nav id="nav"></nav><div id="out"></div></main>
+<script>
+const TYPES=['Sales','PO Received','Enquiries','Follow Ups','Market Potential'],COLS=['Date','Client','Ref','System','Value','Status','Owner','Probability','NextDate'];
+const ALIAS={Date:['date','invoice date','po date','enquiry date','inquiry date'],Client:['client','customer','company','party','account'],Ref:['ref','reference','invoice no','po no','enquiry no','inq no','quotation no'],System:['system','product','category','sector','description'],Value:['value','amount','total','po value','sales value','quoted value','potential'],Status:['status','stage','remarks'],Owner:['owner','sales person','salesperson','assigned to','engineer'],Probability:['probability','chance','win %','probability %'],NextDate:['nextdate','next date','next follow up','follow up date','followup date']};
+let data={},tab='Summary',notes=[];TYPES.forEach(t=>data[t]=[]);
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm=s=>String(s).toLowerCase().replace(/[._\-]+/g,' ').trim(),money=n=>'PKR '+Math.round(n).toLocaleString('en-PK'),pad=n=>String(n).padStart(2,'0');
+const iso=(y,m,d)=>y+'-'+pad(m)+'-'+pad(d),today=(d=>iso(d.getFullYear(),d.getMonth()+1,d.getDate()))(new Date());
+function toDate(v){if(typeof v==='number'){const d=XLSX.SSF.parse_date_code(v);return d?iso(d.y,d.m,d.d):''}
+ const s=String(v).trim();let m;
+ if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return iso(+m[1],+m[2],+m[3]);
+ if(m=s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4})$/))return iso(m[3].length<3?2000+ +m[3]:+m[3],+m[2],+m[1]);
+ const d=new Date(s);return s&&!isNaN(d)?iso(d.getFullYear(),d.getMonth()+1,d.getDate()):''}
+const num=v=>typeof v==='number'?v:parseFloat(String(v).replace(/rs\.?|pkr|,|\s/gi,''))||0;
+function typeOf(n){n=norm(n);return /follow/.test(n)?'Follow Ups':/market|potential/.test(n)?'Market Potential':/enquir|inquir/.test(n)?'Enquiries':/\bpo\b|purchase order|order received/.test(n)?'PO Received':/sale|invoice/.test(n)?'Sales':null}
+function addSheet(ws,type){const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+ const h=rows.findIndex(r=>r.filter(c=>Object.values(ALIAS).some(a=>a.includes(norm(c)))).length>=2);if(h<0)return 0;
+ const idx={};COLS.forEach(k=>idx[k]=rows[h].findIndex(c=>ALIAS[k].includes(norm(c))));let count=0;
+ rows.slice(h+1).forEach(r=>{const get=k=>idx[k]<0?'':r[idx[k]];if(!String(get('Client')).trim())return;const o={};
+  COLS.forEach(k=>o[k]=String(get(k)).trim());o.Date=toDate(get('Date'));o.NextDate=toDate(get('NextDate'));o.Value=num(get('Value'));
+  let p=parseFloat(get('Probability'));o.Probability=isNaN(p)?30:(typeof get('Probability')==='number'&&p<=1?p*100:p);data[type].push(o);count++});return count}
+$('f').onchange=async e=>{TYPES.forEach(t=>data[t]=[]);notes=[];
+ for(const file of e.target.files){try{const wb=XLSX.read(await file.arrayBuffer(),{raw:/\.csv$/i.test(file.name)});
+  wb.SheetNames.forEach(s=>{const t=typeOf(s)||typeOf(file.name),c=t?addSheet(wb.Sheets[s],t):0;notes.push(file.name+' / '+s+': '+(c?c+' rows as '+t:'skipped (check sheet name and headers)'))})}
+  catch(x){notes.push(file.name+': could not be read')}}
+ periods();render()};
+const key=(d,m)=>!d?'':m==='M'?d.slice(0,7):d.slice(0,4)+'-Q'+Math.ceil(+d.slice(5,7)/3);
+function periods(){const m=$('mode').value,s=[...new Set(TYPES.flatMap(t=>data[t].map(r=>key(r.Date,m))).filter(Boolean))].sort().reverse();
+ $('per').innerHTML='<option value="">All periods</option>'+s.map(x=>'<option>'+x+'</option>').join('')}
+$('mode').onchange=()=>{periods();render()};$('per').onchange=()=>render();
+const inPer=t=>data[t].filter(r=>!$('per').value||key(r.Date,$('mode').value)===$('per').value),sum=a=>a.reduce((x,r)=>x+r.Value,0);
+const open=r=>!/won|lost|closed|cancel|regret/i.test(r.Status);
+function group(rows,fn){const g={};rows.forEach(r=>{const k=fn(r)||'Not stated';g[k]=(g[k]||0)+r.Value});return Object.entries(g)}
+function bars(title,e){const max=Math.max(1,...e.map(x=>x[1]));return '<section><h2>'+title+'</h2><table>'+(e.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td style="width:55%"><div class="bar" style="width:'+Math.max(0,v/max*100)+'%"></div></td><td class="n">'+money(v)+'</td></tr>').join('')||'<tr><td>No data</td></tr>')+'</table></section>'}
+function table(rows,late){return '<section><table><tr>'+COLS.map(c=>'<th>'+c+'</th>').join('')+'</tr>'+rows.map(r=>'<tr class="'+(late&&r.NextDate&&r.NextDate<today&&open(r)?'late':'')+'">'+COLS.map(c=>'<td>'+esc(c==='Value'?money(r[c]):r[c])+'</td>').join('')+'</tr>').join('')+'</table></section>'}
+function forecast(){const m=$('mode').value,step=m==='M'?1:3,now=new Date(),base=now.getFullYear()*12+Math.floor(now.getMonth()/step)*step;
+ const at=i=>{const t=base+i*step;return key(iso(Math.floor(t/12),t%12+1,1),m)},tot=Object.fromEntries(group(data.Sales,r=>key(r.Date,m)));
+ const avg=[1,2,3].reduce((a,i)=>a+(tot[at(-i)]||0),0)/3,q=data.Enquiries.filter(open);
+ return bars('Sales forecast (average of last 3 completed periods)',[0,1,2].map(i=>[at(i),avg]))+bars('Weighted open pipeline by system (value × probability)',group(q.map(r=>({...r,Value:r.Value*r.Probability/100})),r=>r.System))}
+function render(){const tabs=['Summary',...TYPES,'Forecast'];$('nav').innerHTML=tabs.map(t=>'<button class="'+(t===tab?'on':'')+'">'+t+'</button>').join('');
+ [...$('nav').children].forEach(b=>b.onclick=()=>{tab=b.textContent;render()});let h;
+ if(tab==='Summary'){const s=inPer('Sales'),p=inPer('PO Received'),q=inPer('Enquiries'),due=data['Follow Ups'].filter(r=>open(r)&&r.NextDate&&r.NextDate<=today);
+  h='<div class="kpis">'+[['Sales',money(sum(s))],['PO received',money(sum(p))],['Enquiries',q.length+' / '+money(sum(q))],['Follow-ups due now',due.length],['Market potential',money(sum(data['Market Potential']))]].map(k=>'<div>'+k[0]+'<b>'+k[1]+'</b></div>').join('')+'</div>'+
+  '<div class="grid">'+[['c1','Sales and PO received trend'],['c2','Sales by system'],['c3','Enquiry status'],['c4','Top clients by PO value'],['c5','Market potential by sector'],['c6','Weighted open pipeline']].map(c=>'<section><h2>'+c[1]+'</h2><div class="ch"><canvas id="'+c[0]+'"></canvas></div></section>').join('')+'</div>'+
+  '<section><h2>Files loaded</h2>'+(notes.map(esc).join('<br>')||'Load your Excel files to begin. Download the template to see the expected layout.')+'</section>'}
+ else if(tab==='Forecast')h=forecast();else if(tab==='Follow Ups')h=table(data[tab],true);else if(tab==='Market Potential')h=bars('Potential by sector',group(data[tab],r=>r.System))+table(data[tab]);else h=table(inPer(tab));
+ $('out').innerHTML=h;if(tab==='Summary')charts()}
+function save(name,blank){const wb=XLSX.utils.book_new();TYPES.forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([COLS,...(blank?[]:data[t].map(r=>COLS.map(c=>r[c])))]),t));XLSX.writeFile(wb,name)}
+
+let live=[];const PAL=['#1d5f8a','#c8102e','#10273f','#2a9d8f','#e9a23b','#6c7a89','#7b4b94','#5fa8d3'];
+function chart(id,type,labels,sets,extra){live.push(new Chart($(id),{type,data:{labels,datasets:sets},options:{maintainAspectRatio:false,animation:false,...extra}}))}
+function charts(){live.forEach(c=>c.destroy());live=[];const m=$('mode').value,by=(rows,f)=>Object.fromEntries(group(rows,f)),top=(rows,f)=>group(rows,f).sort((a,b)=>b[1]-a[1]).slice(0,8);
+ const S=by(data.Sales,r=>key(r.Date,m)),P=by(data['PO Received'],r=>key(r.Date,m)),k=[...new Set([...Object.keys(S),...Object.keys(P)])].sort();
+ chart('c1','bar',k,[{label:'Sales',data:k.map(x=>S[x]||0),backgroundColor:PAL[0]},{label:'PO received',data:k.map(x=>P[x]||0),backgroundColor:PAL[1]}]);
+ const one=(id,type,e,extra)=>chart(id,type,e.map(x=>x[0]),[{label:'PKR',data:e.map(x=>x[1]),backgroundColor:type==='doughnut'?PAL:PAL[0]}],extra);
+ const flat={plugins:{legend:{display:false}}},side={...flat,indexAxis:'y'};
+ one('c2','doughnut',top(inPer('Sales'),r=>r.System),{plugins:{legend:{position:'right'}}});
+ const st={};inPer('Enquiries').forEach(r=>{const x=r.Status||'Not stated';st[x]=(st[x]||0)+1});
+ chart('c3','bar',Object.keys(st),[{label:'Enquiries',data:Object.values(st),backgroundColor:PAL[3]}],side);
+ one('c4','bar',top(inPer('PO Received'),r=>r.Client),side);one('c5','bar',top(data['Market Potential'],r=>r.System),flat);
+ one('c6','bar',top(data.Enquiries.filter(open).map(r=>({...r,Value:r.Value*r.Probability/100})),r=>r.System),side)}
+$('demo').onclick=()=>{const pick=a=>a[Math.floor(Math.random()*a.length)],y=new Date().getFullYear();
+ TYPES.forEach(t=>data[t]=Array.from({length:60},(_,i)=>({Date:iso(y,1+i%12,1+i%27),Client:'Demo Client '+(1+i%9),Ref:'DEMO-'+(i+1),System:pick(['CCTV','Fire Alarm','Access Control','PA','BMS','Solar']),Value:pick([1,3,5,8,12])*100000,Status:pick(t==='Enquiries'?['Open','Quoted','Won','Lost']:['Open']),Owner:pick(['Owner A','Owner B']),Probability:pick([20,50,80]),NextDate:iso(y,12,1+i%28)})));
+ notes=['SAMPLE DATA: dummy figures, not your business records'];periods();render()};
+const TABS=['Summary',...TYPES,'Forecast'],leave=()=>{document.body.classList.remove('show');render()};
+$('show').onclick=()=>{tab='Summary';document.body.classList.add('show');document.documentElement.requestFullscreen?.();render()};
+document.onkeydown=e=>{if(!document.body.classList.contains('show'))return;const i=TABS.indexOf(tab);
+ if(e.key==='ArrowRight')tab=TABS[(i+1)%TABS.length];else if(e.key==='ArrowLeft')tab=TABS[(i+TABS.length-1)%TABS.length];else if(e.key==='Escape')return leave();else return;render()};
+document.onfullscreenchange=()=>{if(!document.fullscreenElement)leave()};
+const KIT={"queries.pq": "// Power BI Desktop: Get data > Blank query > Advanced editor.\n// Make one query per block. Edit the path to your exported TEC_clean.xlsx.\n\n// ---- Query name: LoadSheet ----\n(SheetName as text) =>\nlet\n  Book = Excel.Workbook(File.Contents(\"C:\\TEC\\TEC_clean.xlsx\"), null, true),\n  Raw = Book{[Item=SheetName, Kind=\"Sheet\"]}[Data],\n  Head = Table.PromoteHeaders(Raw, [PromoteAllScalars=true]),\n  Typed = Table.TransformColumnTypes(Head, {{\"Date\", type date}, {\"Client\", type text}, {\"Ref\", type text},\n    {\"System\", type text}, {\"Value\", type number}, {\"Status\", type text}, {\"Owner\", type text},\n    {\"Probability\", type number}, {\"NextDate\", type date}}, \"en-GB\")\nin Typed\n\n// ---- Query: Sales ----\nLoadSheet(\"Sales\")\n// ---- Query: PO ----\nLoadSheet(\"PO Received\")\n// ---- Query: Enquiries ----\nLoadSheet(\"Enquiries\")\n// ---- Query: FollowUps ----\nLoadSheet(\"Follow Ups\")\n// ---- Query: Market ----\nLoadSheet(\"Market Potential\")\n", "measures.dax": "-- Modeling > New table\nCalendar = ADDCOLUMNS(CALENDAR(DATE(2024,1,1), DATE(2028,12,31)),\n  \"Month\", FORMAT([Date], \"YYYY-MM\"),\n  \"Quarter\", YEAR([Date]) & \"-Q\" & QUARTER([Date]))\n-- Relate Calendar[Date] to Date in Sales, PO and Enquiries. Then add each as a New measure.\n\nTotal Sales = SUM(Sales[Value])\nPO Value = SUM(PO[Value])\nEnquiry Count = COUNTROWS(Enquiries)\nEnquiry Value = SUM(Enquiries[Value])\nWeighted Pipeline = SUMX(FILTER(Enquiries, NOT(LOWER(Enquiries[Status]) IN {\"won\",\"lost\",\"closed\",\"cancelled\",\"regret\"})), Enquiries[Value] * Enquiries[Probability] / 100)\nFollow Ups Due = COUNTROWS(FILTER(FollowUps, NOT ISBLANK(FollowUps[NextDate]) && FollowUps[NextDate] <= TODAY() && NOT(LOWER(FollowUps[Status]) IN {\"won\",\"lost\",\"closed\",\"cancelled\",\"regret\"})))\nMarket Value = SUM(Market[Value])\nSales 3M Average = CALCULATE([Total Sales], DATESINPERIOD(Calendar[Date], EOMONTH(TODAY(), -1), -3, MONTH)) / 3\n", "TEC_theme.json": "{\n \"name\": \"TEC Report\",\n \"dataColors\": [\n  \"#1D5F8A\",\n  \"#C8102E\",\n  \"#10273F\",\n  \"#2A9D8F\",\n  \"#E9A23B\",\n  \"#6C7A89\",\n  \"#7B4B94\",\n  \"#5FA8D3\"\n ],\n \"background\": \"#FFFFFF\",\n \"foreground\": \"#10273F\",\n \"tableAccent\": \"#1D5F8A\",\n \"visualStyles\": {\n  \"*\": {\n   \"*\": {\n    \"background\": [\n     {\n      \"show\": true,\n      \"color\": {\n       \"solid\": {\n        \"color\": \"#FFFFFF\"\n       }\n      }\n     }\n    ],\n    \"border\": [\n     {\n      \"show\": true,\n      \"color\": {\n       \"solid\": {\n        \"color\": \"#CFD9E2\"\n       }\n      },\n      \"radius\": 6\n     }\n    ],\n    \"title\": [\n     {\n      \"show\": true,\n      \"fontColor\": {\n       \"solid\": {\n        \"color\": \"#10273F\"\n       }\n      },\n      \"fontSize\": 13\n     }\n    ]\n   }\n  },\n  \"page\": {\n   \"*\": {\n    \"background\": [\n     {\n      \"color\": {\n       \"solid\": {\n        \"color\": \"#EEF2F5\"\n       }\n      },\n      \"transparency\": 0\n     }\n    ]\n   }\n  }\n }\n}", "STEPS.txt": "1. Put TEC_clean.xlsx in C:\\TEC\\\n2. Power BI Desktop: create the queries in queries.pq, then Close & Apply.\n3. Add the Calendar table and measures from measures.dax; link Calendar[Date] to Sales, PO and Enquiries.\n4. View > Themes > Browse for themes > TEC_theme.json\n5. Build cards and charts from the measures."};
+$('pbi').onclick=async()=>{const wb=XLSX.utils.book_new();TYPES.forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([COLS,...data[t].map(r=>COLS.map(c=>r[c]))]),t));
+ const z=new JSZip();z.file('TEC_clean.xlsx',XLSX.write(wb,{type:'array',bookType:'xlsx'}));Object.entries(KIT).forEach(([n,v])=>z.file(n,v));
+ const a=document.createElement('a');a.href=URL.createObjectURL(await z.generateAsync({type:'blob'}));a.download='TEC_PowerBI_pack.zip';a.click()};
+$('tpl').onclick=()=>save('TEC_template.xlsx',true);$('exp').onclick=()=>save('TEC_clean.xlsx');render();
+</script></body></html>
